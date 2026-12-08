@@ -37,9 +37,12 @@ func runBot(
 	flowMainUrl string,
 	flowDecisionsUrl string,
 	flowVipUrl string,
+	flowProUrl string,
+	miniAppUrl string,
 	sessionSecret []byte,
 	queueSecret []byte,
 	betaChatIDs map[int64]bool,
+	proChatIDs map[int64]bool,
 ) {
 	defer waitGroup.Done()
 
@@ -54,11 +57,14 @@ func runBot(
 		supportURL:       supportURL,
 		flowMainUrl:      flowMainUrl,
 		flowDecisionsUrl: flowDecisionsUrl,
-		flowVipUrl:    flowVipUrl,
+		flowVipUrl:       flowVipUrl,
+		flowProUrl:       flowProUrl,
+		miniAppUrl:       miniAppUrl,
 
 		sessionSecret: sessionSecret,
 		queueSecret:   queueSecret,
 		betaChatIDs:   betaChatIDs,
+		proChatIDs:    proChatIDs,
 	}
 
 	u := tgbotapi.NewUpdate(0)

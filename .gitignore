@@ -11,3 +11,6 @@ db/
 keys/
 .env
 Dockerfile
+
+# local working notes, same convention as dc-mgmt/context
+context/

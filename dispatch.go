@@ -112,6 +112,22 @@ func (c *StepContext) FlowVipMessage(stageID, fallback string) string {
 	return flowMessage(c.Opts.flowVipUrl, stageID, fallback, c.Lang)
 }
 
+// FlowProMessage fetches a message from the PRO flow JSON, falling back to the constant.
+func (c *StepContext) FlowProMessage(stageID, fallback string) string {
+	return flowMessage(c.Opts.flowProUrl, stageID, fallback, c.Lang)
+}
+
+// FlowProKeyboard fetches a keyboard from the PRO flow JSON, falling back to the provided one.
+func (c *StepContext) FlowProKeyboard(stageID string, fallback *tgbotapi.InlineKeyboardMarkup, extraVars ...map[string]string) tgbotapi.InlineKeyboardMarkup {
+	if kb, ok := flowKeyboard(c.Opts.flowProUrl, stageID, c.Opts.supportURL, c.Lang, extraVars...); ok {
+		return *kb
+	}
+	if fallback != nil {
+		return *fallback
+	}
+	return tgbotapi.InlineKeyboardMarkup{}
+}
+
 // FlowVipKeyboard fetches a keyboard from the vip flow JSON, falling back to the provided one.
 func (c *StepContext) FlowVipKeyboard(stageID string, fallback *tgbotapi.InlineKeyboardMarkup, extraVars ...map[string]string) tgbotapi.InlineKeyboardMarkup {
 	if kb, ok := flowKeyboard(c.Opts.flowVipUrl, stageID, c.Opts.supportURL, c.Lang, extraVars...); ok {
@@ -612,6 +628,8 @@ func dispatchCommand(ctx *StepContext, msg *tgbotapi.Message) error {
 		return cmdStart(ctx, msg)
 	case "restore":
 		return cmdRestore(ctx, msg)
+	case "getpro":
+		return cmdGetPro(ctx, msg)
 	case "repeat":
 		return cmdRepeat(ctx, msg)
 	default:
@@ -649,6 +667,10 @@ func cmdStart(ctx *StepContext, msg *tgbotapi.Message) error {
 
 	if s == "vip_quiz" {
 		return ctx.Transition("vip_quiz", SessionStatePayloadSomething, nil)
+	}
+
+	if (s == "getpro" || s == "pro") && proAllowed(ctx) {
+		return cmdGetPro(ctx, msg)
 	}
 
 	return cmdStartWelcome(ctx, msg)
@@ -718,6 +740,12 @@ func cmdDefault(ctx *StepContext, msg *tgbotapi.Message) error {
 			return nil
 		}
 		return ctx.Transition("restore_start", ctx.Session.State, nil)
+	case "pro_start", "pro_name", "pro_words":
+		fmt.Fprintf(os.Stderr, "[d:%s] /repeat in %q with prev state %d\n", ctx.Ecode, stepID, ctx.Session.State)
+		if ctx.CheckMaintenance(true) {
+			return nil
+		}
+		return ctx.Transition(stepID, ctx.Session.State, ctx.Session.Payload)
 	case "cleanup":
 		ctx.SendReply(msg.MessageID, ctx.FlowMessage("conversation_finished", MainTrackWarnConversationsFinished))
 		return nil

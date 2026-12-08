@@ -138,6 +138,23 @@ func stepWelcomeOnCallback(ctx *StepContext, data string) error {
 		defer ctx.RemoveMessage(ctx.Session.OurMsgID)
 		return nil
 
+	case "miniapp_launch":
+		if err := ctx.Transition("miniapp_launch", SessionStatePayloadSomething, nil); err != nil {
+			return err
+		}
+		defer ctx.RemoveMessage(ctx.Session.OurMsgID)
+		return nil
+
+	case "pro_start":
+		if !proAllowed(ctx) || ctx.CheckMaintenance(true) {
+			return nil
+		}
+		if err := ctx.Transition("pro_start", SessionStatePayloadSomething, nil); err != nil {
+			return err
+		}
+		defer ctx.RemoveMessage(ctx.Session.OurMsgID)
+		return nil
+
 	case "reset":
 		return stepResetCallback(ctx)
 

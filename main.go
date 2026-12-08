@@ -93,7 +93,7 @@ func main() {
 	// run the bot
 	waitGroup.Add(1)
 
-	go runBot(waitGroup, stop, dbase, bot, cfg.UpdateTout, cfg.DebugLevel, cfg.Ministry, cfg.Maintenance, cfg.LabelStorage, cfg.SupportURL, cfg.FlowMainUrl, cfg.FlowDecisionsUrl, cfg.FlowVipUrl, cfg.sessionSecret, cfg.queueSecret, cfg.BetaChatIDs)
+	go runBot(waitGroup, stop, dbase, bot, cfg.UpdateTout, cfg.DebugLevel, cfg.Ministry, cfg.Maintenance, cfg.LabelStorage, cfg.SupportURL, cfg.FlowMainUrl, cfg.FlowDecisionsUrl, cfg.FlowVipUrl, cfg.FlowProUrl, cfg.MiniAppUrl, cfg.sessionSecret, cfg.queueSecret, cfg.BetaChatIDs, cfg.ProChatIDs)
 
 	// run the bot2
 	waitGroup.Add(1)
@@ -115,6 +115,7 @@ func main() {
 	pushSrc := pushSources{
 		flowMainUrl: cfg.FlowMainUrl,
 		flowVipUrl:  cfg.FlowVipUrl,
+		flowProUrl:  cfg.FlowProUrl,
 		supportURL:  cfg.SupportURL,
 	}
 
