@@ -54,10 +54,13 @@ type handlerOpts struct {
 	flowMainUrl      string
 	flowDecisionsUrl string
 	flowVipUrl       string
+	flowProUrl       string
+	miniAppUrl       string
 
 	sessionSecret []byte
 	queueSecret   []byte
 	betaChatIDs   map[int64]bool
+	proChatIDs    map[int64]bool // nil = /getpro open to all chats
 }
 
 var onlyBase64Symbols = regexp.MustCompile(`[^A-Za-z0-9\-_]`)

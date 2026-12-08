@@ -224,6 +224,12 @@ func flowKeyboard(flowURL, stageID, supportURL, lang string, extraVars ...map[st
 				continue
 			}
 			rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.NewInlineKeyboardButtonData(b.Label, cb)))
+		case "web_app":
+			url := applyVars(b.Target)
+			rows = append(rows, tgbotapi.NewInlineKeyboardRow(tgbotapi.InlineKeyboardButton{
+				Text:   b.Label,
+				WebApp: &tgbotapi.WebAppInfo{URL: url},
+			}))
 		}
 	}
 
@@ -246,7 +252,8 @@ func flowTargetToCallback(action, target string) (string, bool) {
 			return "restore", true
 		case "welcome":
 			return "reset", true
-		case "vip_quiz", "vip_brigade_exists", "vip_get_urls", "vip_name", "vip_keydesk":
+		case "vip_quiz", "vip_brigade_exists", "vip_get_urls", "vip_name", "vip_keydesk", "miniapp_launch",
+			"pro_start", "pro_name", "pro_words":
 			return target, true
 		default:
 			if target != "" {

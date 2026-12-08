@@ -62,6 +62,7 @@ const (
 type pushSources struct {
 	flowMainUrl string // ministry messages are derived from it, see deriveMinistryURL
 	flowVipUrl  string // campaign pushes are stages of the VIP flow
+	flowProUrl  string // pro.* pushes are stages of the PRO flow
 	supportURL  string
 }
 
@@ -233,9 +234,10 @@ func pushFlowKey(eventType string) string {
 // pushContent renders a push: text plus an optional inline keyboard.
 //
 // Resolution order, both keyed by pushFlowKey(event):
-//  1. a stage with that id in the VIP flow JSON: message plus buttons. This is
+//  1. for pro.* events only, a stage with that id in the PRO flow JSON;
+//  2. a stage with that id in the VIP flow JSON: message plus buttons. This is
 //     how campaign pushes with real buttons are defined, admin-panel only;
-//  2. the flat ministry messages map: the lifecycle pushes.
+//  3. the flat ministry messages map: the lifecycle pushes.
 //
 // {{brigade_ref}} in a button target expands to the push's request id, the
 // obfuscated brigade id that cmdStart already accepts as a /start deep-link
@@ -248,8 +250,17 @@ func pushContent(src pushSources, push *PushAnswer) (string, *tgbotapi.InlineKey
 		return "", nil
 	}
 
+	vars := map[string]string{"brigade_ref": push.RequestID.String()}
+
+	if src.flowProUrl != "" && strings.HasPrefix(push.EventType, "pro.") {
+		if text := flowMessage(src.flowProUrl, key, "", push.Lang); text != "" {
+			kb, _ := flowKeyboard(src.flowProUrl, key, src.supportURL, push.Lang, vars)
+
+			return text, kb
+		}
+	}
+
 	if text := flowMessage(src.flowVipUrl, key, "", push.Lang); text != "" {
-		vars := map[string]string{"brigade_ref": push.RequestID.String()}
 		kb, _ := flowKeyboard(src.flowVipUrl, key, src.supportURL, push.Lang, vars)
 
 		return text, kb
