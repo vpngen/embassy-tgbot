@@ -337,8 +337,8 @@ func TestProFlowRegularBrigadeGetsTrialEN(t *testing.T) {
 	}
 	text := h.wantOutcome(flowStageProTrialStarted)
 
-	until := time.Now().UTC().AddDate(0, 0, 14).Format("January 2, 2006")
-	if !strings.Contains(text, "14 days") || !strings.Contains(text, until) {
+	// Nataliia's day-0 welcome (2026-12-09) carries the trial length, not the end date.
+	if !strings.Contains(text, "14 days") || strings.Contains(text, "{{") {
 		t.Fatalf("trial outcome: %q", text)
 	}
 }
