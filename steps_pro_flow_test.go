@@ -106,8 +106,12 @@ func adminStub(t *testing.T) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, ok := strings.CutPrefix(r.URL.Path, "/api/flows/")
 		if !ok {
-			http.NotFound(w, r)
-			return
+			// the flat ministry messages (lifecycle pushes, grants)
+			if r.URL.Path != "/api/ministry" {
+				http.NotFound(w, r)
+				return
+			}
+			id = "ministry"
 		}
 		if r.URL.Query().Get("lang") == langEN {
 			id += "_en"
@@ -337,8 +341,8 @@ func TestProFlowRegularBrigadeGetsTrialEN(t *testing.T) {
 	}
 	text := h.wantOutcome(flowStageProTrialStarted)
 
-	until := time.Now().UTC().AddDate(0, 0, 14).Format("January 2, 2006")
-	if !strings.Contains(text, "14 days") || !strings.Contains(text, until) {
+	// Nataliia's day-0 welcome (2026-12-09) carries the trial length, not the end date.
+	if !strings.Contains(text, "14 days") || strings.Contains(text, "{{") {
 		t.Fatalf("trial outcome: %q", text)
 	}
 }

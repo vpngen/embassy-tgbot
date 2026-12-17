@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math/rand"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -239,9 +240,12 @@ func sendBuyVIPMessage(ctx *StepContext, brigadeID uuid.UUID) error {
 		return fmt.Errorf("ministry reserve: %w", err)
 	}
 
-	// Send the plan selection message with month/year buttons.
+	// Send the plan selection message with month/year buttons. The payment
+	// links are per user: {{telegram_id}} is the chat id (the partner's
+	// billing matches the payer by it, as /reserve registered above) and
+	// {{brigade_ref}} the reserved billing user id, in case a link wants it.
 	text := ctx.FlowVipMessage("vip_get_urls", "")
-	kb := ctx.FlowVipKeyboard("vip_get_urls", nil)
+	kb := ctx.FlowVipKeyboard("vip_get_urls", nil, payLinkVars(ctx.ChatID, brigadeUUID))
 
 	newMsg, err := ctx.Send(text, &kb)
 	if err != nil {
@@ -251,4 +255,13 @@ func sendBuyVIPMessage(ctx *StepContext, brigadeID uuid.UUID) error {
 	defer ctx.RemoveMessage(ctx.Session.OurMsgID)
 
 	return ctx.SaveSession(newMsg, stagePayTribute, ctx.Session.State, nil)
+}
+
+// payLinkVars: the values a payment link may carry, see vip_get_urls in the
+// VIP flow and pushVars.
+func payLinkVars(chatID int64, billingUser uuid.UUID) map[string]string {
+	return map[string]string{
+		"telegram_id": strconv.FormatInt(chatID, 10),
+		"brigade_ref": billingUser.String(),
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http/httputil"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,10 +31,11 @@ const blockedPrefix = "tgblocked_"
 
 // PushAnswer mirrors the response from the readpush SSH command.
 type PushAnswer struct {
-	TelegramID int64     `json:"telegram_id"`
-	RequestID  uuid.UUID `json:"request_id"`
-	EventType  string    `json:"event_type"`
-	Lang       string    `json:"lang"`
+	TelegramID int64             `json:"telegram_id"`
+	RequestID  uuid.UUID         `json:"request_id"`
+	EventType  string            `json:"event_type"`
+	Lang       string            `json:"lang"`
+	Vars       map[string]string `json:"vars,omitempty"` // per-push values from the ministry ({{card_url}} of pro.card)
 }
 
 const (
@@ -243,30 +245,57 @@ func pushFlowKey(eventType string) string {
 // obfuscated brigade id that cmdStart already accepts as a /start deep-link
 // parameter (the keydesk VIP redirect sends the same form). A URL button like
 // https://t.me/<bot>?start={{brigade_ref}} therefore lands the user straight
-// in the in-place VIP upgrade of their own brigade.
+// in the in-place VIP upgrade of their own brigade. {{telegram_id}} is the
+// chat id, for the partner's payment links. The ministry may send more values
+// with a push (PushAnswer.Vars, e.g. {{card_url}} of pro.card); they expand in
+// the text and the button targets alike.
 func pushContent(src pushSources, push *PushAnswer) (string, *tgbotapi.InlineKeyboardMarkup) {
 	key := pushFlowKey(push.EventType)
 	if key == "" {
 		return "", nil
 	}
 
-	vars := map[string]string{"brigade_ref": push.RequestID.String()}
+	vars := pushVars(push)
 
 	if src.flowProUrl != "" && strings.HasPrefix(push.EventType, "pro.") {
 		if text := flowMessage(src.flowProUrl, key, "", push.Lang); text != "" {
 			kb, _ := flowKeyboard(src.flowProUrl, key, src.supportURL, push.Lang, vars)
 
-			return text, kb
+			return expandVars(text, vars), kb
 		}
 	}
 
 	if text := flowMessage(src.flowVipUrl, key, "", push.Lang); text != "" {
 		kb, _ := flowKeyboard(src.flowVipUrl, key, src.supportURL, push.Lang, vars)
 
-		return text, kb
+		return expandVars(text, vars), kb
 	}
 
-	return ministryMessage(src.flowMainUrl, key, "", push.Lang), nil
+	return expandVars(ministryMessage(src.flowMainUrl, key, "", push.Lang), vars), nil
+}
+
+// pushVars: the ministry's values plus brigade_ref and telegram_id, which
+// they may not shadow. telegram_id is the real chat id (the ministry stores
+// it covered): the partner's payment links carry it as telegram_user_id.
+func pushVars(push *PushAnswer) map[string]string {
+	vars := make(map[string]string, len(push.Vars)+2)
+	for k, v := range push.Vars {
+		vars[k] = v
+	}
+
+	vars["brigade_ref"] = push.RequestID.String()
+	vars["telegram_id"] = strconv.FormatInt(push.TelegramID^telegramIDCover, 10)
+
+	return vars
+}
+
+// expandVars replaces every {{name}} of vars in s.
+func expandVars(s string, vars map[string]string) string {
+	for k, v := range vars {
+		s = strings.ReplaceAll(s, "{{"+k+"}}", v)
+	}
+
+	return s
 }
 
 // sendPush sends a push message, with an inline keyboard when kb has buttons.
