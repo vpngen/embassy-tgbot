@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http/httputil"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -244,9 +245,10 @@ func pushFlowKey(eventType string) string {
 // obfuscated brigade id that cmdStart already accepts as a /start deep-link
 // parameter (the keydesk VIP redirect sends the same form). A URL button like
 // https://t.me/<bot>?start={{brigade_ref}} therefore lands the user straight
-// in the in-place VIP upgrade of their own brigade. The ministry may send more
-// values with a push (PushAnswer.Vars, e.g. {{card_url}} of pro.card); they
-// expand in the text and the button targets alike.
+// in the in-place VIP upgrade of their own brigade. {{telegram_id}} is the
+// chat id, for the partner's payment links. The ministry may send more values
+// with a push (PushAnswer.Vars, e.g. {{card_url}} of pro.card); they expand in
+// the text and the button targets alike.
 func pushContent(src pushSources, push *PushAnswer) (string, *tgbotapi.InlineKeyboardMarkup) {
 	key := pushFlowKey(push.EventType)
 	if key == "" {
@@ -272,14 +274,17 @@ func pushContent(src pushSources, push *PushAnswer) (string, *tgbotapi.InlineKey
 	return expandVars(ministryMessage(src.flowMainUrl, key, "", push.Lang), vars), nil
 }
 
-// pushVars: the ministry's values plus brigade_ref, which they may not shadow.
+// pushVars: the ministry's values plus brigade_ref and telegram_id, which
+// they may not shadow. telegram_id is the real chat id (the ministry stores
+// it covered): the partner's payment links carry it as telegram_user_id.
 func pushVars(push *PushAnswer) map[string]string {
-	vars := make(map[string]string, len(push.Vars)+1)
+	vars := make(map[string]string, len(push.Vars)+2)
 	for k, v := range push.Vars {
 		vars[k] = v
 	}
 
 	vars["brigade_ref"] = push.RequestID.String()
+	vars["telegram_id"] = strconv.FormatInt(push.TelegramID^telegramIDCover, 10)
 
 	return vars
 }

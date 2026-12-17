@@ -106,8 +106,12 @@ func adminStub(t *testing.T) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, ok := strings.CutPrefix(r.URL.Path, "/api/flows/")
 		if !ok {
-			http.NotFound(w, r)
-			return
+			// the flat ministry messages (lifecycle pushes, grants)
+			if r.URL.Path != "/api/ministry" {
+				http.NotFound(w, r)
+				return
+			}
+			id = "ministry"
 		}
 		if r.URL.Query().Get("lang") == langEN {
 			id += "_en"
