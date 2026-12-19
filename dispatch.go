@@ -630,6 +630,8 @@ func dispatchCommand(ctx *StepContext, msg *tgbotapi.Message) error {
 		return cmdRestore(ctx, msg)
 	case "getpro":
 		return cmdGetPro(ctx, msg)
+	case "prokey":
+		return cmdProKey(ctx, msg, "")
 	case "repeat":
 		return cmdRepeat(ctx, msg)
 	default:
@@ -671,6 +673,11 @@ func cmdStart(ctx *StepContext, msg *tgbotapi.Message) error {
 
 	if (s == "getpro" || s == "pro") && proAllowed(ctx) {
 		return cmdGetPro(ctx, msg)
+	}
+
+	// The keydesk's "socket key" button: /start prokey or /start prokey_<obfuscated brigade id>.
+	if strings.HasPrefix(s, "prokey") && proAllowed(ctx) {
+		return cmdProKey(ctx, msg, s)
 	}
 
 	return cmdStartWelcome(ctx, msg)
@@ -740,7 +747,7 @@ func cmdDefault(ctx *StepContext, msg *tgbotapi.Message) error {
 			return nil
 		}
 		return ctx.Transition("restore_start", ctx.Session.State, nil)
-	case "pro_start", "pro_name", "pro_words":
+	case "pro_start", "pro_name", "pro_words", "pro_key":
 		fmt.Fprintf(os.Stderr, "[d:%s] /repeat in %q with prev state %d\n", ctx.Ecode, stepID, ctx.Session.State)
 		if ctx.CheckMaintenance(true) {
 			return nil

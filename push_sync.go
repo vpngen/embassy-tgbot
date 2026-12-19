@@ -152,6 +152,16 @@ func pushSyncLoop(wg *sync.WaitGroup, bot *tgbotapi.BotAPI, stop <-chan struct{}
 				continue
 			}
 
+			// A PRO push with a pay button: make sure the partner's billing knows
+			// this chat as the brigade's user before the link is shown (the
+			// payment is matched by Telegram id, PRO_STATE_TRIAL.md 8.2 item 1).
+			// Idempotent at the partner; a failure only logs, the push still goes.
+			if proPushNeedsReserve(push.EventType) {
+				if err := reserveVIPWithMinistry(opts, push.RequestID, chatID); err != nil {
+					logs.Errf("push %s: reserve brigade %s in billing: %s\n", push.EventType, push.RequestID, err)
+				}
+			}
+
 			ecode := genEcode()
 
 			if _, err := sendPush(bot, chatID, msg, kb, ecode); err != nil {
@@ -272,6 +282,18 @@ func pushContent(src pushSources, push *PushAnswer) (string, *tgbotapi.InlineKey
 	}
 
 	return expandVars(ministryMessage(src.flowMainUrl, key, "", push.Lang), vars), nil
+}
+
+// proPushNeedsReserve: the PRO pushes that carry a payment link. Their
+// buttons open the partner's checkout keyed by Telegram id, so the brigade's
+// billing user must exist with this chat id first.
+func proPushNeedsReserve(eventType string) bool {
+	switch eventType {
+	case "pro.trial_2d", "pro.trial_1d", "pro.trial_ended", "pro.paid_3d", "pro.expired":
+		return true
+	default:
+		return false
+	}
 }
 
 // pushVars: the ministry's values plus brigade_ref and telegram_id, which

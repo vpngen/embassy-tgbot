@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	tgbotapi "github.com/vpngen/embassy-tgbot/telegram-bot-api"
 
 	"github.com/vpngen/embassy-tgbot/logs"
@@ -20,6 +21,7 @@ const (
 	stageProName  = 111
 	stageProWords = 112
 	stageProDone  = 113
+	stageProKey   = 114 // socket key: kind choice (deep link prokey_<brigade> from the keydesk, /prokey)
 )
 
 // Stage ids of the PRO flow JSON (admin-panel flows/pro.json). Every text and
@@ -38,6 +40,16 @@ const (
 	flowStageProTrialOtherActive = "pro_trial_other_active"
 	flowStageProBrigadeDeleted   = "pro_brigade_deleted"
 	flowStageProClosed           = "pro_closed"
+
+	// socket keys (ministry verb prokey, PRO_STATE_TRIAL.md 8.8)
+	flowStageProKeyKind        = "pro_key_kind"
+	flowStageProKeyIssued      = "pro_key_issued"
+	flowStageProKeyNotPaid     = "pro_key_not_paid"
+	flowStageProKeyRateLimited = "pro_key_rate_limited"
+	flowStageProKeyCap         = "pro_key_cap"
+	flowStageProKeyNotOwner    = "pro_key_not_owner"
+	flowStageProKeyNoBilling   = "pro_key_no_billing"
+	flowStageProKeyFailed      = "pro_key_failed"
 )
 
 func init() {
@@ -73,6 +85,19 @@ func init() {
 		ID:         "pro_done",
 		OnCallback: stepProDoneOnCallback,
 	})
+
+	// Socket key: the kind choice; the payload is the obfuscated brigade id
+	// from the deep link (empty = the chat's only PRO brigade).
+	RegisterStep(&Step{
+		ID:         "pro_key",
+		FlowStage:  flowStageProKeyKind,
+		OnEnter:    stepProKeyOnEnter,
+		OnMessage:  stepProKeyOnMessage,
+		OnCallback: stepProKeyOnCallback,
+	})
+
+	LegacyStageToStepID[stageProKey] = "pro_key"
+	StepIDToLegacyStage["pro_key"] = stageProKey
 
 	LegacyStageToStepID[stageProStart] = "pro_start"
 	StepIDToLegacyStage["pro_start"] = stageProStart
@@ -263,7 +288,38 @@ func stepProWordsOnMessage(ctx *StepContext, msg *tgbotapi.Message) error {
 		return sendProWordsFailed(ctx, name)
 	}
 
+	if answ.Code == 200 {
+		afterProClaim(ctx, answ)
+	}
+
 	return sendProOutcome(ctx, answ)
+}
+
+// afterProClaim runs once PRO is on: the brigade is registered in the
+// partner's billing under this chat (the payment links and the key creation
+// are keyed by Telegram id), then the ministry issues the included socket
+// keys. Both are best effort here: a failure is logged, the outcome message
+// still goes out, and ckpro / the next prokey call retry what is missing.
+func afterProClaim(ctx *StepContext, answ *proTrialAnswer) {
+	ref, err := uuid.Parse(answ.BrigadeID)
+	if err != nil {
+		logs.Errf("[!:%s] protrial answered brigade_id %q: %s\n", ctx.Ecode, answ.BrigadeID, err)
+
+		return
+	}
+
+	if err := reserveVIPWithMinistry(ctx.Dept, ref, ctx.ChatID); err != nil {
+		logs.Errf("[!:%s] reserve brigade %s in billing after the claim: %s\n", ctx.Ecode, ref, err)
+	}
+
+	keys, err := RequestProKey(ctx.Dept, ctx.ChatID, ref, "", true, "")
+	if err != nil {
+		logs.Errf("[!:%s] included keys of %s: %s\n", ctx.Ecode, ref, err)
+
+		return
+	}
+
+	logs.Infof("[%s] included keys of %s: %d %s (%d issued, %d had, %d active) %s\n", ctx.Ecode, ref, keys.Code, keys.Status, keys.Issued, keys.Had, keys.Active, keys.Message)
 }
 
 func stepProWordsOnCallback(ctx *StepContext, data string) error {
@@ -461,4 +517,201 @@ func checkProIdentifyLockout(ctx *StepContext) bool {
 	}
 
 	return true
+}
+
+// --- pro_key: a socket key on the brigadier's request ---
+
+// cmdProKey handles /prokey and the keydesk's deep link
+// /start prokey_<obfuscated brigade id> (the keydesk knows the id as the JWT
+// subject). The brigade id goes into the session payload; the ministry
+// checks that this chat owns it.
+func cmdProKey(ctx *StepContext, msg *tgbotapi.Message, startArg string) error {
+	if !proAllowed(ctx) {
+		logs.Debugf("[d:%s] /prokey from a chat outside PRO_CHAT_IDS, ignored\n", ctx.Ecode)
+
+		return cmdDefault(ctx, msg)
+	}
+
+	if ctx.CheckMaintenance(true) {
+		return nil
+	}
+
+	if ctx.Session.Stage == stageMainTrackCleanup && ctx.Session.State == SessionStatePayloadBan {
+		ctx.SendReply(msg.MessageID, ctx.FlowMessage("conversation_finished", MainTrackWarnConversationsFinished))
+
+		return nil
+	}
+
+	var payload []byte
+
+	if ref, ok := parseProKeyArg(startArg); ok {
+		payload = []byte(ref.String())
+	}
+
+	return ctx.Transition("pro_key", SessionStatePayloadSomething, payload)
+}
+
+// parseProKeyArg reads the brigade id out of "prokey_<uuid>"; false for a
+// bare "prokey" or anything that is not a uuid.
+func parseProKeyArg(startArg string) (uuid.UUID, bool) {
+	rest, ok := strings.CutPrefix(startArg, "prokey")
+	if !ok {
+		return uuid.Nil, false
+	}
+
+	rest = strings.TrimLeft(rest, "_-")
+	if rest == "" {
+		return uuid.Nil, false
+	}
+
+	id, err := uuid.Parse(rest)
+	if err != nil || id == uuid.Nil {
+		return uuid.Nil, false
+	}
+
+	return id, true
+}
+
+func stepProKeyOnEnter(ctx *StepContext) error {
+	text := ctx.FlowProMessage(flowStageProKeyKind, "")
+	kb := ctx.FlowProKeyboard(flowStageProKeyKind, nil)
+
+	newMsg, err := ctx.Send(text, &kb)
+	if err != nil {
+		return fmt.Errorf("send pro_key_kind: %w", err)
+	}
+
+	return ctx.SaveSession(newMsg, stageProKey, SessionStatePayloadSomething, ctx.Session.Payload)
+}
+
+func stepProKeyOnMessage(ctx *StepContext, _ *tgbotapi.Message) error {
+	if ctx.CheckMaintenance(true) {
+		return nil
+	}
+
+	// Text instead of a button: show the choice again, same brigade.
+	return ctx.Transition("pro_key", ctx.Session.State, ctx.Session.Payload)
+}
+
+func stepProKeyOnCallback(ctx *StepContext, data string) error {
+	switch data {
+	case "pro_key_basic", "pro_key_unlim":
+		if ctx.CheckMaintenance(true) {
+			return nil
+		}
+
+		kind := strings.TrimPrefix(data, "pro_key_")
+
+		ref := uuid.Nil
+		if len(ctx.Session.Payload) > 0 {
+			if id, err := uuid.Parse(string(ctx.Session.Payload)); err == nil {
+				ref = id
+			}
+		}
+
+		answ, err := RequestProKey(ctx.Dept, ctx.ChatID, ref, kind, false, "")
+		if err != nil {
+			// Transport or ministry failure: generic error with the code, the
+			// choice stays on screen for a retry.
+			return fmt.Errorf("prokey: %w", err)
+		}
+
+		defer ctx.RemoveMessage(ctx.Session.OurMsgID)
+
+		return sendProKeyOutcome(ctx, answ)
+
+	case "pro_start":
+		if ctx.CheckMaintenance(true) {
+			return nil
+		}
+		if err := ctx.Transition("pro_start", SessionStatePayloadSomething, nil); err != nil {
+			return err
+		}
+		defer ctx.RemoveMessage(ctx.Session.OurMsgID)
+		return nil
+
+	case "reset":
+		return stepResetCallback(ctx)
+
+	default:
+		logs.Debugf("[!:%s] unknown callback %q in pro_key\n", ctx.Ecode, data)
+		return nil
+	}
+}
+
+// proKeyOutcomeStage maps a prokey status to the PRO flow stage that
+// announces it. Every status has a stage: the ministry decided, the bot only
+// tells.
+func proKeyOutcomeStage(status string) string {
+	switch status {
+	case proKeyStatusIssued, proKeyStatusIncluded:
+		return flowStageProKeyIssued
+	case proKeyStatusNotPaid:
+		return flowStageProKeyNotPaid
+	case proKeyStatusRateLimited, proKeyStatusDuplicate:
+		return flowStageProKeyRateLimited
+	case proKeyStatusCapReached:
+		return flowStageProKeyCap
+	case proKeyStatusNotOwner, proKeyStatusNotFound, proKeyStatusDeleted, proKeyStatusBadArgs:
+		return flowStageProKeyNotOwner
+	case proKeyStatusNoBillingUser, proKeyStatusBillingMismatch:
+		return flowStageProKeyNoBilling
+	default:
+		return flowStageProKeyFailed
+	}
+}
+
+// proKeyVars are the placeholders of the socket-key texts: {{kind}} (Basic /
+// Unlim), {{key_name}}, {{active}}, {{until}} (rate limit, as a local date
+// and time) and {{code}}.
+func proKeyVars(answ *proKeyAnswer, lang string) map[string]string {
+	kind := answ.Kind
+	switch kind {
+	case "basic":
+		kind = "Basic"
+	case "unlim":
+		kind = "Unlim"
+	}
+
+	until := ""
+	if t := answ.UntilTime(); !t.IsZero() {
+		if lang == langEN {
+			until = t.Format("January 2, 2006 15:04 UTC")
+		} else {
+			until = t.Format("02.01.2006 15:04 UTC")
+		}
+	}
+
+	return map[string]string{
+		"kind":     kind,
+		"key_name": answ.KeyName,
+		"active":   strconv.Itoa(answ.Active),
+		"until":    until,
+		"code":     strconv.Itoa(answ.Code),
+	}
+}
+
+// sendProKeyOutcome renders the ministry's answer to a key request and parks
+// the session on pro_done.
+func sendProKeyOutcome(ctx *StepContext, answ *proKeyAnswer) error {
+	stage := proKeyOutcomeStage(answ.Status)
+	vars := proKeyVars(answ, ctx.Lang)
+
+	logs.Infof("[%s] prokey for %d: code %d status %s kind %s key %s active %d %s\n", ctx.Ecode, ctx.ChatID, answ.Code, answ.Status, answ.Kind, answ.KeyName, answ.Active, answ.Message)
+
+	text := applyProVars(ctx.FlowProMessage(stage, ""), vars)
+	if text == "" {
+		logs.Errf("[!:%s] PRO flow stage %q has no text\n", ctx.Ecode, stage)
+
+		return fmt.Errorf("stage %q has no text", stage)
+	}
+
+	kb := ctx.FlowProKeyboard(stage, nil, vars)
+
+	newMsg, err := ctx.Send(text, &kb)
+	if err != nil {
+		return fmt.Errorf("send %s: %w", stage, err)
+	}
+
+	return ctx.SaveSession(newMsg, stageProDone, SessionStatePayloadSomething, nil)
 }
