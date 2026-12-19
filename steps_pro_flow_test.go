@@ -484,16 +484,22 @@ func TestProKeyFlowFromKeydeskDeepLink(t *testing.T) {
 
 	ref := "0f3ab7a5-6e6f-4b14-9a33-8c8d2f1b1c2d"
 
-	if got, ok := parseProKeyArg("prokey_" + ref); !ok || got.String() != ref {
+	if got, kind, ok := parseProKeyArg("prokey_" + ref); !ok || kind != "" || got.String() != ref {
 		t.Fatalf("parseProKeyArg: %v %v", got, ok)
 	}
 
-	if _, ok := parseProKeyArg("prokey"); ok {
+	if _, _, ok := parseProKeyArg("prokey"); ok {
 		t.Fatal("bare prokey must carry no brigade")
 	}
 
-	if _, ok := parseProKeyArg("prokey_not-a-uuid"); ok {
+	if _, _, ok := parseProKeyArg("prokey_not-a-uuid"); ok {
 		t.Fatal("garbage after prokey_ must carry no brigade")
+	}
+	if got, kind, ok := parseProKeyArg("prokey_" + ref + "_unlim"); !ok || kind != "unlim" || got.String() != ref {
+		t.Fatalf("parseProKeyArg with kind: %v %q %v", got, kind, ok)
+	}
+	if _, kind, ok := parseProKeyArg("prokey_" + ref + "_gold"); !ok || kind != "" {
+		t.Fatalf("unknown kind must be dropped, got %q %v", kind, ok)
 	}
 
 	msg := &tgbotapi.Message{MessageID: 1, Text: "/start prokey_" + ref, Entities: []tgbotapi.MessageEntity{{Type: "bot_command", Offset: 0, Length: 6}}}
