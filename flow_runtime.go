@@ -253,7 +253,7 @@ func flowTargetToCallback(action, target string) (string, bool) {
 		case "welcome":
 			return "reset", true
 		case "vip_quiz", "vip_brigade_exists", "vip_get_urls", "vip_name", "vip_keydesk", "miniapp_launch",
-			"pro_start", "pro_name", "pro_words":
+			"pro_start", "pro_name", "pro_words", "pro_key", "pro_key_basic", "pro_key_unlim":
 			return target, true
 		default:
 			if target != "" {

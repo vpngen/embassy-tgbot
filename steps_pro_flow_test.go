@@ -474,3 +474,116 @@ func TestProFlowChatGate(t *testing.T) {
 	}
 	h.wantStage(stageProStart, flowStageProStart)
 }
+
+// TestProKeyFlowFromKeydeskDeepLink: the keydesk's "socket key" button opens
+// /start prokey_<brigade>, the bot offers Basic / Unlim, the ministry answer
+// (FAKE here) is rendered from the flow with every placeholder filled.
+func TestProKeyFlowFromKeydeskDeepLink(t *testing.T) {
+	h := newProHarness(t, 1003, langRU)
+	ctx := h.ctx
+
+	ref := "0f3ab7a5-6e6f-4b14-9a33-8c8d2f1b1c2d"
+
+	if got, ok := parseProKeyArg("prokey_" + ref); !ok || got.String() != ref {
+		t.Fatalf("parseProKeyArg: %v %v", got, ok)
+	}
+
+	if _, ok := parseProKeyArg("prokey"); ok {
+		t.Fatal("bare prokey must carry no brigade")
+	}
+
+	if _, ok := parseProKeyArg("prokey_not-a-uuid"); ok {
+		t.Fatal("garbage after prokey_ must carry no brigade")
+	}
+
+	msg := &tgbotapi.Message{MessageID: 1, Text: "/start prokey_" + ref, Entities: []tgbotapi.MessageEntity{{Type: "bot_command", Offset: 0, Length: 6}}}
+	if err := cmdStart(ctx, msg); err != nil {
+		t.Fatalf("/start prokey_: %s", err)
+	}
+
+	h.wantStage(stageProKey, flowStageProKeyKind)
+
+	if string(ctx.Session.Payload) != ref {
+		t.Fatalf("payload = %q, want the brigade ref", ctx.Session.Payload)
+	}
+
+	if got := callbacks(h.tg.last().Markup); strings.Join(got, ",") != "pro_key_basic,pro_key_unlim,reset" {
+		t.Fatalf("kind buttons = %v", got)
+	}
+
+	// a stray text re-shows the choice and keeps the brigade
+	if err := stepProKeyOnMessage(ctx, h.text("hello")); err != nil {
+		t.Fatalf("text in pro_key: %s", err)
+	}
+
+	h.wantStage(stageProKey, flowStageProKeyKind)
+
+	if string(ctx.Session.Payload) != ref {
+		t.Fatalf("payload after text = %q", ctx.Session.Payload)
+	}
+
+	if err := stepProKeyOnCallback(ctx, "pro_key_unlim"); err != nil {
+		t.Fatalf("unlim: %s", err)
+	}
+
+	text := h.wantOutcome(flowStageProKeyIssued)
+	if !strings.Contains(text, "Unlim") || !strings.Contains(text, "VPN_0_") || !strings.Contains(text, " 4") {
+		t.Fatalf("issued text lacks the kind, the key name or the count: %q", text)
+	}
+
+	if got := callbacks(h.tg.last().Markup); strings.Join(got, ",") != "url:https://vpn.works,reset" {
+		t.Fatalf("issued buttons = %v", got)
+	}
+
+	// /prokey without a link: the ministry takes the chat's only PRO brigade
+	if err := cmdProKey(ctx, h.text("/prokey"), ""); err != nil {
+		t.Fatalf("/prokey: %s", err)
+	}
+
+	h.wantStage(stageProKey, flowStageProKeyKind)
+
+	if len(ctx.Session.Payload) != 0 {
+		t.Fatalf("payload without a link = %q", ctx.Session.Payload)
+	}
+}
+
+// TestProKeyOutcomeStages: every ministry status has a stage in both flows
+// and the placeholders resolve.
+func TestProKeyOutcomeStages(t *testing.T) {
+	h := newProHarness(t, 1004, langEN)
+
+	cases := map[string]string{
+		proKeyStatusIssued: flowStageProKeyIssued, proKeyStatusIncluded: flowStageProKeyIssued,
+		proKeyStatusNotPaid: flowStageProKeyNotPaid, proKeyStatusRateLimited: flowStageProKeyRateLimited,
+		proKeyStatusDuplicate: flowStageProKeyRateLimited, proKeyStatusCapReached: flowStageProKeyCap,
+		proKeyStatusNotOwner: flowStageProKeyNotOwner, proKeyStatusNotFound: flowStageProKeyNotOwner,
+		proKeyStatusDeleted: flowStageProKeyNotOwner, proKeyStatusBadArgs: flowStageProKeyNotOwner,
+		proKeyStatusNoBillingUser: flowStageProKeyNoBilling, proKeyStatusBillingMismatch: flowStageProKeyNoBilling,
+		proKeyStatusPartnerError: flowStageProKeyFailed, proKeyStatusPartnerOff: flowStageProKeyFailed, "error": flowStageProKeyFailed,
+	}
+
+	for status, stage := range cases {
+		if got := proKeyOutcomeStage(status); got != stage {
+			t.Errorf("%s -> %s, want %s", status, got, stage)
+		}
+
+		for _, lang := range []string{langRU, langEN} {
+			if h.stages[lang][stage] == "" {
+				t.Errorf("flow %s has no stage %s", lang, stage)
+			}
+		}
+	}
+
+	until := time.Date(2026, 12, 19, 10, 5, 0, 0, time.UTC)
+	answ := &proKeyAnswer{Code: 429, Status: proKeyStatusRateLimited, Until: until.Format(time.RFC3339), Kind: "basic"}
+
+	vars := proKeyVars(answ, langEN)
+	if vars["until"] != "December 19, 2026 10:05 UTC" || vars["kind"] != "Basic" || vars["code"] != "429" {
+		t.Fatalf("vars: %v", vars)
+	}
+
+	text := applyProVars(h.stages[langEN][flowStageProKeyRateLimited], vars)
+	if strings.Contains(text, "{{") || !strings.Contains(text, "December 19, 2026 10:05 UTC") {
+		t.Fatalf("rate limited text: %q", text)
+	}
+}
