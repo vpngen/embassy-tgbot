@@ -519,7 +519,7 @@ func checkProIdentifyLockout(ctx *StepContext) bool {
 	return true
 }
 
-// --- pro_key: a socket key on the brigadier's request ---
+// --- pro_key: a PRO key (partner network) on the brigadier's request ---
 
 // cmdProKey handles /prokey and the keydesk's deep link
 // /start prokey_<obfuscated brigade id> (the keydesk knows the id as the JWT
@@ -542,34 +542,65 @@ func cmdProKey(ctx *StepContext, msg *tgbotapi.Message, startArg string) error {
 		return nil
 	}
 
+	ref, kind, ok := parseProKeyArg(startArg)
+	if ok && kind != "" {
+		// The keydesk's chooser already picked Basic / Unlim: no question,
+		// the ministry answers and the bot tells the outcome.
+		return requestProKeyAndTell(ctx, ref, kind)
+	}
+
 	var payload []byte
 
-	if ref, ok := parseProKeyArg(startArg); ok {
+	if ok {
 		payload = []byte(ref.String())
 	}
 
 	return ctx.Transition("pro_key", SessionStatePayloadSomething, payload)
 }
 
-// parseProKeyArg reads the brigade id out of "prokey_<uuid>"; false for a
-// bare "prokey" or anything that is not a uuid.
-func parseProKeyArg(startArg string) (uuid.UUID, bool) {
+// parseProKeyArg reads the brigade id and an optional key kind out of
+// "prokey_<uuid>" or "prokey_<uuid>_basic" / "_unlim" (the keydesk sends the
+// kind when the brigadier chose it there). ok is false for a bare "prokey"
+// or anything that is not a uuid; an unknown kind is dropped, the bot asks.
+func parseProKeyArg(startArg string) (uuid.UUID, string, bool) {
 	rest, ok := strings.CutPrefix(startArg, "prokey")
 	if !ok {
-		return uuid.Nil, false
+		return uuid.Nil, "", false
 	}
 
 	rest = strings.TrimLeft(rest, "_-")
 	if rest == "" {
-		return uuid.Nil, false
+		return uuid.Nil, "", false
 	}
 
-	id, err := uuid.Parse(rest)
+	idPart, kind, _ := strings.Cut(rest, "_")
+
+	id, err := uuid.Parse(idPart)
 	if err != nil || id == uuid.Nil {
-		return uuid.Nil, false
+		return uuid.Nil, "", false
 	}
 
-	return id, true
+	switch kind {
+	case "basic", "unlim":
+	default:
+		kind = ""
+	}
+
+	return id, kind, true
+}
+
+// requestProKeyAndTell asks the ministry for a key of the kind and renders
+// the answer; shared by the Basic / Unlim buttons and the keydesk deep link
+// that carries the kind.
+func requestProKeyAndTell(ctx *StepContext, ref uuid.UUID, kind string) error {
+	answ, err := RequestProKey(ctx.Dept, ctx.ChatID, ref, kind, false, "")
+	if err != nil {
+		// Transport or ministry failure: generic error with the code, the
+		// choice (if any) stays on screen for a retry.
+		return fmt.Errorf("prokey: %w", err)
+	}
+
+	return sendProKeyOutcome(ctx, answ)
 }
 
 func stepProKeyOnEnter(ctx *StepContext) error {
@@ -609,16 +640,9 @@ func stepProKeyOnCallback(ctx *StepContext, data string) error {
 			}
 		}
 
-		answ, err := RequestProKey(ctx.Dept, ctx.ChatID, ref, kind, false, "")
-		if err != nil {
-			// Transport or ministry failure: generic error with the code, the
-			// choice stays on screen for a retry.
-			return fmt.Errorf("prokey: %w", err)
-		}
-
 		defer ctx.RemoveMessage(ctx.Session.OurMsgID)
 
-		return sendProKeyOutcome(ctx, answ)
+		return requestProKeyAndTell(ctx, ref, kind)
 
 	case "pro_start":
 		if ctx.CheckMaintenance(true) {
@@ -661,7 +685,7 @@ func proKeyOutcomeStage(status string) string {
 	}
 }
 
-// proKeyVars are the placeholders of the socket-key texts: {{kind}} (Basic /
+// proKeyVars are the placeholders of the PRO key texts: {{kind}} (Basic /
 // Unlim), {{key_name}}, {{active}}, {{until}} (rate limit, as a local date
 // and time) and {{code}}.
 func proKeyVars(answ *proKeyAnswer, lang string) map[string]string {

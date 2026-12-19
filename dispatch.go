@@ -675,7 +675,7 @@ func cmdStart(ctx *StepContext, msg *tgbotapi.Message) error {
 		return cmdGetPro(ctx, msg)
 	}
 
-	// The keydesk's "socket key" button: /start prokey or /start prokey_<obfuscated brigade id>.
+	// The keydesk's PRO key chooser: /start prokey, /start prokey_<obfuscated brigade id> or ..._<basic|unlim>.
 	if strings.HasPrefix(s, "prokey") && proAllowed(ctx) {
 		return cmdProKey(ctx, msg, s)
 	}
