@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ const (
 	stageProWords = 112
 	stageProDone  = 113
 	stageProKey   = 114 // socket key: kind choice (deep link prokey_<brigade> from the keydesk, /prokey)
+	stageProNew   = 115 // a brand-new PRO brigade for this chat: the confirm screen
 )
 
 // Stage ids of the PRO flow JSON (admin-panel flows/pro.json). Every text and
@@ -40,6 +42,17 @@ const (
 	flowStageProTrialOtherActive = "pro_trial_other_active"
 	flowStageProBrigadeDeleted   = "pro_brigade_deleted"
 	flowStageProClosed           = "pro_closed"
+
+	// New PRO brigade (the second button of pro_start, Yusup 2026-12-22):
+	// the confirm screen, the "creating" notice, the welcome and the refusals.
+	flowStageProNew           = "pro_new"
+	flowStageProNewWait       = "pro_new_wait"
+	flowStageProNewDone       = "pro_new_done"
+	flowStageProNewHasBrigade = "pro_new_has_brigade"
+	flowStageProNewTrialUsed  = "pro_new_trial_used"
+	flowStageProNewNoSlots    = "pro_new_no_slots"
+	flowStageProNewClosed     = "pro_new_closed"
+	flowStageProNewFailed     = "pro_new_failed"
 
 	// socket keys (ministry verb prokey, PRO_STATE_TRIAL.md 8.8)
 	flowStageProKeyKind        = "pro_key_kind"
@@ -98,6 +111,19 @@ func init() {
 
 	LegacyStageToStepID[stageProKey] = "pro_key"
 	StepIDToLegacyStage["pro_key"] = stageProKey
+
+	// New PRO brigade: the confirm screen; «Создать» calls the ministry
+	// procreate verb and the outcome parks the session on pro_done.
+	RegisterStep(&Step{
+		ID:         "pro_new",
+		FlowStage:  flowStageProNew,
+		OnEnter:    stepProNewOnEnter,
+		OnMessage:  stepProNewOnMessage,
+		OnCallback: stepProNewOnCallback,
+	})
+
+	LegacyStageToStepID[stageProNew] = "pro_new"
+	StepIDToLegacyStage["pro_new"] = stageProNew
 
 	LegacyStageToStepID[stageProStart] = "pro_start"
 	StepIDToLegacyStage["pro_start"] = stageProStart
@@ -173,6 +199,16 @@ func stepProStartOnCallback(ctx *StepContext, data string) error {
 			return nil
 		}
 		if err := ctx.Transition("pro_name", ctx.Session.State, nil); err != nil {
+			return err
+		}
+		defer ctx.RemoveMessage(ctx.Session.OurMsgID)
+		return nil
+
+	case "pro_new":
+		if ctx.CheckMaintenance(true) {
+			return nil
+		}
+		if err := ctx.Transition("pro_new", ctx.Session.State, nil); err != nil {
 			return err
 		}
 		defer ctx.RemoveMessage(ctx.Session.OurMsgID)
@@ -347,7 +383,7 @@ func stepProWordsOnCallback(ctx *StepContext, data string) error {
 
 func stepProDoneOnCallback(ctx *StepContext, data string) error {
 	switch data {
-	case "pro_start", "pro_name":
+	case "pro_start", "pro_name", "pro_new":
 		if ctx.CheckMaintenance(true) {
 			return nil
 		}
@@ -375,6 +411,184 @@ func stepProDoneOnCallback(ctx *StepContext, data string) error {
 		logs.Debugf("[!:%s] unknown callback %q in pro_done\n", ctx.Ecode, data)
 		return nil
 	}
+}
+
+// --- pro_new: a brand-new PRO brigade for this chat ---
+
+func stepProNewOnEnter(ctx *StepContext) error {
+	text := ctx.FlowProMessage(flowStageProNew, "")
+	kb := ctx.FlowProKeyboard(flowStageProNew, nil)
+
+	newMsg, err := ctx.Send(text, &kb)
+	if err != nil {
+		return fmt.Errorf("send pro_new: %w", err)
+	}
+
+	return ctx.SaveSession(newMsg, stageProNew, SessionStatePayloadSomething, nil)
+}
+
+func stepProNewOnMessage(ctx *StepContext, _ *tgbotapi.Message) error {
+	if ctx.CheckMaintenance(true) {
+		return nil
+	}
+
+	// Text instead of a button: show the confirm screen again.
+	return ctx.Transition("pro_new", ctx.Session.State, nil)
+}
+
+func stepProNewOnCallback(ctx *StepContext, data string) error {
+	switch data {
+	case "pro_new_create":
+		if ctx.CheckMaintenance(true) {
+			return nil
+		}
+
+		return createProBrigade(ctx)
+
+	case "pro_start":
+		if ctx.CheckMaintenance(true) {
+			return nil
+		}
+		if err := ctx.Transition("pro_start", ctx.Session.State, nil); err != nil {
+			return err
+		}
+		defer ctx.RemoveMessage(ctx.Session.OurMsgID)
+		return nil
+
+	case "reset":
+		return stepResetCallback(ctx)
+
+	default:
+		logs.Debugf("[!:%s] unknown callback %q in pro_new\n", ctx.Ecode, data)
+		return nil
+	}
+}
+
+// requestProCreate and sendProNewGrants are the ministry call and the
+// grants delivery behind variables for the tests.
+var (
+	requestProCreate = RequestProCreate
+	sendProNewGrants = SendBrigadierGrants
+)
+
+// createProBrigade asks the ministry for the brigade. The confirm screen
+// goes away first and a "creating" notice takes its place, so a second tap
+// has nothing to hit while the realm works (several seconds). On 201 the
+// welcome is shown, the grants (name, person, six words, key, keydesk link)
+// follow exactly like for a free brigade, and the included PRO keys are
+// requested; every other status gets its own stage.
+func createProBrigade(ctx *StepContext) error {
+	waitID := 0
+
+	if wait := ctx.FlowProMessage(flowStageProNewWait, ""); wait != "" {
+		if msg, err := ctx.Send(wait, nil); err == nil {
+			waitID = msg.MessageID
+		}
+	}
+
+	ctx.RemoveMessage(ctx.Session.OurMsgID)
+
+	answ, err := requestProCreate(ctx.Dept, ctx.ChatID, ctx.Lang, ctx.Session.Label)
+
+	if waitID != 0 {
+		ctx.RemoveMessage(waitID)
+	}
+
+	if err != nil {
+		// Transport or ministry failure, not the user's fault: the failed
+		// stage offers a retry, the error goes to the log with the ecode.
+		logs.Errf("[!:%s] procreate for %d: %s\n", ctx.Ecode, ctx.ChatID, err)
+
+		return sendProNewOutcome(ctx, &proCreateAnswer{})
+	}
+
+	logs.Infof("[%s] procreate for %d: code %d status %s\n", ctx.Ecode, ctx.ChatID, answ.Code, answ.Status)
+
+	if answ.Code == http.StatusCreated {
+		return sendProNewCreated(ctx, answ)
+	}
+
+	return sendProNewOutcome(ctx, answ)
+}
+
+// sendProNewCreated - the PRO welcome of the new brigade, then the grants
+// trickle in from the main flow (the same messages a free brigade gets).
+func sendProNewCreated(ctx *StepContext, answ *proCreateAnswer) error {
+	vars := proVars(answ.Pro, ctx.Lang, time.Now().UTC())
+	vars["name"] = answ.Name
+
+	text := applyProVars(ctx.FlowProMessage(flowStageProNewDone, ""), vars)
+	if text == "" {
+		logs.Errf("[!:%s] PRO flow stage %q has no text\n", ctx.Ecode, flowStageProNewDone)
+
+		return fmt.Errorf("stage %q has no text", flowStageProNewDone)
+	}
+
+	kb := ctx.FlowProKeyboard(flowStageProNewDone, nil, vars)
+
+	newMsg, err := ctx.Send(text, &kb)
+	if err != nil {
+		return fmt.Errorf("send %s: %w", flowStageProNewDone, err)
+	}
+
+	grants := answ.Answer
+	ctx.Opts.wg.Add(1)
+
+	go func() {
+		if err := sendProNewGrants(ctx.Opts.bot, ctx.Opts.wg,
+			ministryMessage(ctx.Opts.flowMainUrl, "grant_message", MainTrackGrantMessage, ctx.Lang),
+			ctx.ChatID, ctx.Ecode, &grants, ctx.Lang, ctx.Opts.flowMainUrl); err != nil {
+			logs.Errf("[!:%s] send grants of the new PRO brigade: %s\n", ctx.Ecode, err)
+		}
+	}()
+
+	afterProClaim(ctx, answ.Pro)
+
+	return ctx.SaveSession(newMsg, stageProDone, SessionStatePayloadSomething, nil)
+}
+
+// proCreateOutcomeStage maps a procreate status to the stage that explains
+// it; anything unknown (and a transport failure) is the failed stage.
+func proCreateOutcomeStage(status string) string {
+	switch status {
+	case proCreateStatusClosed:
+		return flowStageProNewClosed
+	case proCreateStatusTrialUsed:
+		return flowStageProNewTrialUsed
+	case proCreateStatusHasBrigade:
+		return flowStageProNewHasBrigade
+	case proCreateStatusNoSlots:
+		return flowStageProNewNoSlots
+	default:
+		return flowStageProNewFailed
+	}
+}
+
+// sendProNewOutcome renders a refusal of procreate and parks the session on
+// pro_done (its buttons lead to «I have a brigade», a retry or the menu).
+func sendProNewOutcome(ctx *StepContext, answ *proCreateAnswer) error {
+	stage := proCreateOutcomeStage(answ.Status)
+
+	vars := map[string]string{}
+	if answ.Pro != nil {
+		vars = proVars(answ.Pro, ctx.Lang, time.Now().UTC())
+	}
+
+	text := applyProVars(ctx.FlowProMessage(stage, ""), vars)
+	if text == "" {
+		logs.Errf("[!:%s] PRO flow stage %q has no text\n", ctx.Ecode, stage)
+
+		return fmt.Errorf("stage %q has no text", stage)
+	}
+
+	kb := ctx.FlowProKeyboard(stage, nil, vars)
+
+	newMsg, err := ctx.Send(text, &kb)
+	if err != nil {
+		return fmt.Errorf("send %s: %w", stage, err)
+	}
+
+	return ctx.SaveSession(newMsg, stageProDone, SessionStatePayloadSomething, nil)
 }
 
 // --- helpers ---

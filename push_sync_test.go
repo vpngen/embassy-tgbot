@@ -53,7 +53,7 @@ func TestPushContentCard(t *testing.T) {
 	for _, lang := range []string{"ru", "en"} {
 		push := &PushAnswer{EventType: "pro.card", Lang: lang, RequestID: uuid.New(), Vars: map[string]string{"card_url": link}}
 
-		text, kb := pushContent(src, push)
+		text, kb, _ := pushContent(src, push)
 		if text == "" || strings.Contains(text, "{{") {
 			t.Fatalf("%s: text %q", lang, text)
 		}
@@ -134,7 +134,7 @@ func TestPayLinksCarryTelegramID(t *testing.T) {
 
 		push := &PushAnswer{EventType: ev, Lang: "ru", RequestID: uuid.New(), TelegramID: chatID ^ telegramIDCover}
 
-		text, _ := pushContent(src, push)
+		text, _, _ := pushContent(src, push)
 		if text == "" || strings.Contains(text, "{{") || !strings.Contains(text, "telegram_user_id=5822483075") {
 			t.Fatalf("%s: text %q", ev, text)
 		}

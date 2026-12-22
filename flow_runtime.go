@@ -57,9 +57,19 @@ type flowRuntime struct {
 }
 
 type flowRuntimeStep struct {
-	ID      string              `json:"id"`
-	Message string              `json:"message"`
-	Buttons []flowRuntimeButton `json:"buttons,omitempty"`
+	ID       string               `json:"id"`
+	Message  string               `json:"message"`
+	Buttons  []flowRuntimeButton  `json:"buttons,omitempty"`
+	Document *flowRuntimeDocument `json:"document,omitempty"`
+}
+
+// flowRuntimeDocument is a file a stage sends along with its text, as a
+// Telegram document. File is either a file_id (a file this bot has sent or
+// received before; file ids are per bot token, so stage and prod carry their
+// own) or an https URL that Telegram fetches itself (20 MB cap). Telegram
+// keeps the name of the original upload, or the last path segment of the URL.
+type flowRuntimeDocument struct {
+	File string `json:"file"`
 }
 
 type flowRuntimeButton struct {
@@ -123,6 +133,35 @@ func flowMessage(flowURL, stageID, fallback, lang string) string {
 	}
 
 	return fallback
+}
+
+// flowDocument returns the document of a stage, nil when the stage has none
+// or the flow is unreachable (the text then goes out alone, as before).
+func flowDocument(flowURL, stageID, lang string) *flowRuntimeDocument {
+	flow, err := fetchFlowRuntime(flowURL, lang)
+	if err != nil {
+		return nil
+	}
+
+	for i := range flow.Stages {
+		s := &flow.Stages[i]
+		if s.ID != stageID {
+			continue
+		}
+
+		if s.Document == nil {
+			return nil
+		}
+
+		file := strings.TrimSpace(s.Document.File)
+		if file == "" {
+			return nil
+		}
+
+		return &flowRuntimeDocument{File: file}
+	}
+
+	return nil
 }
 
 // ministryMessagesFile holds the parsed contents of a ministry JSON response.
@@ -253,7 +292,7 @@ func flowTargetToCallback(action, target string) (string, bool) {
 		case "welcome":
 			return "reset", true
 		case "vip_quiz", "vip_brigade_exists", "vip_get_urls", "vip_name", "vip_keydesk", "miniapp_launch",
-			"pro_start", "pro_name", "pro_words", "pro_key", "pro_key_basic", "pro_key_unlim":
+			"pro_start", "pro_name", "pro_words", "pro_key", "pro_key_basic", "pro_key_unlim", "pro_new":
 			return target, true
 		default:
 			if target != "" {

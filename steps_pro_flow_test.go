@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vpngen/ministry"
+
 	badger "github.com/dgraph-io/badger/v4"
 	tgbotapi "github.com/vpngen/embassy-tgbot/telegram-bot-api"
 )
@@ -26,7 +28,8 @@ type tgStub struct {
 
 type tgSent struct {
 	Method string
-	Text   string
+	Text   string // text, or the caption of a document
+	File   string // sendDocument: the file_id or URL the bot passed
 	Markup tgbotapi.InlineKeyboardMarkup
 }
 
@@ -53,6 +56,26 @@ func (s *tgStub) handler(w http.ResponseWriter, r *http.Request) {
 
 		result = fmt.Sprintf(`{"message_id":%d,"date":%d,"chat":{"id":%s,"type":"private"},"text":%q}`,
 			s.next, time.Now().Unix()+int64(s.next), r.Form.Get("chat_id"), rec.Text)
+	case "sendDocument":
+		// "bad-file-id" is refused like Telegram refuses an unknown file_id;
+		// anything else is accepted and answered with a stub file_id.
+		if r.Form.Get("document") == "bad-file-id" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"ok":false,"error_code":400,"description":"Bad Request: wrong file identifier/HTTP URL specified"}`)
+
+			return
+		}
+
+		s.next++
+
+		rec := tgSent{Method: method, Text: r.Form.Get("caption"), File: r.Form.Get("document")}
+		if rm := r.Form.Get("reply_markup"); rm != "" {
+			_ = json.Unmarshal([]byte(rm), &rec.Markup)
+		}
+		s.sent = append(s.sent, rec)
+
+		result = fmt.Sprintf(`{"message_id":%d,"date":%d,"chat":{"id":%s,"type":"private"},"caption":%q,"document":{"file_id":"stub-file-id","file_unique_id":"stub-unique"}}`,
+			s.next, time.Now().Unix()+int64(s.next), r.Form.Get("chat_id"), rec.Text)
 	default:
 		result = "true"
 	}
@@ -77,6 +100,14 @@ func (s *tgStub) count() int {
 	defer s.mu.Unlock()
 
 	return len(s.sent)
+}
+
+// all returns a copy of everything sent so far, in order.
+func (s *tgStub) all() []tgSent {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return append([]tgSent(nil), s.sent...)
 }
 
 func callbacks(kb tgbotapi.InlineKeyboardMarkup) []string {
@@ -263,7 +294,7 @@ func TestProFlowVIPBrigadeGetsPaidMonth(t *testing.T) {
 	}
 	h.wantStage(stageProStart, flowStageProStart)
 
-	if got := callbacks(h.tg.last().Markup); strings.Join(got, ",") != "pro_name,reset" {
+	if got := callbacks(h.tg.last().Markup); strings.Join(got, ",") != "pro_name,pro_new,reset" {
 		t.Fatalf("pro_start buttons = %v", got)
 	}
 
@@ -591,5 +622,110 @@ func TestProKeyOutcomeStages(t *testing.T) {
 	text := applyProVars(h.stages[langEN][flowStageProKeyRateLimited], vars)
 	if strings.Contains(text, "{{") || !strings.Contains(text, "December 19, 2026 10:05 UTC") {
 		t.Fatalf("rate limited text: %q", text)
+	}
+}
+
+// The second button of pro_start: a brand-new brigade born PRO. The FAKE
+// ministry answers like procreate; the grants delivery is stubbed so the
+// test does not sit through the real message pacing.
+func TestProFlowNewBrigade(t *testing.T) {
+	h := newProHarness(t, 1004, langRU)
+	ctx := h.ctx
+
+	var (
+		mu     sync.Mutex
+		grants *ministry.Answer
+	)
+
+	delivered := make(chan struct{}, 8)
+
+	sendProNewGrants = func(_ *tgbotapi.BotAPI, wg *sync.WaitGroup, _ string, _ int64, _ string, opts *ministry.Answer, _ string, _ string) error {
+		defer wg.Done()
+
+		mu.Lock()
+		grants = opts
+		mu.Unlock()
+
+		delivered <- struct{}{}
+
+		return nil
+	}
+	t.Cleanup(func() { sendProNewGrants = SendBrigadierGrants; fakeProCreateOutcome = "" })
+
+	if err := cmdGetPro(ctx, h.text("/getpro")); err != nil {
+		t.Fatalf("/getpro: %s", err)
+	}
+	h.wantStage(stageProStart, flowStageProStart)
+
+	if err := stepProStartOnCallback(ctx, "pro_new"); err != nil {
+		t.Fatalf("start -> new: %s", err)
+	}
+	h.wantStage(stageProNew, flowStageProNew)
+
+	if got := callbacks(h.tg.last().Markup); strings.Join(got, ",") != "pro_new_create,pro_start,reset" {
+		t.Fatalf("pro_new buttons = %v", got)
+	}
+
+	// Text instead of a button shows the confirm screen again.
+	if err := stepProNewOnMessage(ctx, h.text("да")); err != nil {
+		t.Fatalf("text on pro_new: %s", err)
+	}
+	h.wantStage(stageProNew, flowStageProNew)
+
+	if err := stepProNewOnCallback(ctx, "pro_new_create"); err != nil {
+		t.Fatalf("create: %s", err)
+	}
+	text := h.wantOutcome(flowStageProNewDone)
+
+	until := time.Now().UTC().AddDate(0, 0, 14).Format("02.01.2006")
+	if !strings.Contains(text, "14 дней") || !strings.Contains(text, until) {
+		t.Fatalf("welcome lacks the period: %q", text)
+	}
+
+	select {
+	case <-delivered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("grants were not delivered")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if grants == nil || grants.Name == "" || grants.Mnemo == "" || grants.Configs.WireguardConfig == nil {
+		t.Fatalf("grants = %+v", grants)
+	}
+
+	// Every refusal has its own stage and parks the session on pro_done,
+	// from where «Попробовать ещё раз» leads back to the confirm screen.
+	for status, stage := range map[string]string{
+		proCreateStatusHasBrigade: flowStageProNewHasBrigade,
+		proCreateStatusTrialUsed:  flowStageProNewTrialUsed,
+		proCreateStatusNoSlots:    flowStageProNewNoSlots,
+		proCreateStatusClosed:     flowStageProNewClosed,
+		"weird":                   flowStageProNewFailed,
+	} {
+		if err := stepProDoneOnCallback(ctx, "pro_new"); err != nil {
+			t.Fatalf("%s: done -> new: %s", status, err)
+		}
+		h.wantStage(stageProNew, flowStageProNew)
+
+		fakeProCreateOutcome = status
+
+		if err := stepProNewOnCallback(ctx, "pro_new_create"); err != nil {
+			t.Fatalf("%s: create: %s", status, err)
+		}
+		h.wantOutcome(stage)
+	}
+
+	// has_brigade offers «I have a brigade» first.
+	fakeProCreateOutcome = proCreateStatusHasBrigade
+	if err := stepProDoneOnCallback(ctx, "pro_new"); err != nil {
+		t.Fatalf("done -> new: %s", err)
+	}
+	if err := stepProNewOnCallback(ctx, "pro_new_create"); err != nil {
+		t.Fatalf("create: %s", err)
+	}
+	if got := callbacks(h.tg.last().Markup); strings.Join(got, ",") != "pro_name,reset" {
+		t.Fatalf("has_brigade buttons = %v", got)
 	}
 }
