@@ -143,7 +143,7 @@ func pushSyncLoop(wg *sync.WaitGroup, bot *tgbotapi.BotAPI, stop <-chan struct{}
 				continue
 			}
 
-			msg, kb := pushContent(src, push)
+			msg, kb, doc := pushContent(src, push)
 			if msg == "" {
 				logs.Errf("push send: empty message for event %s\n", push.EventType)
 
@@ -164,7 +164,7 @@ func pushSyncLoop(wg *sync.WaitGroup, bot *tgbotapi.BotAPI, stop <-chan struct{}
 
 			ecode := genEcode()
 
-			if _, err := sendPush(bot, chatID, msg, kb, ecode); err != nil {
+			if _, err := sendPush(bot, chatID, msg, kb, doc, ecode); err != nil {
 				if IsForbiddenError(err) {
 					logs.Warningf("push send: chat %d blocked bot (403), recording\n", chatID)
 
@@ -243,7 +243,9 @@ func pushFlowKey(eventType string) string {
 	}
 }
 
-// pushContent renders a push: text plus an optional inline keyboard.
+// pushContent renders a push: text plus an optional inline keyboard, and
+// the stage's document when the admin-panel stage carries one (sent as a
+// Telegram document with the text as its caption, see sendPush).
 //
 // Resolution order, both keyed by pushFlowKey(event):
 //  1. for pro.* events only, a stage with that id in the PRO flow JSON;
@@ -259,10 +261,10 @@ func pushFlowKey(eventType string) string {
 // chat id, for the partner's payment links. The ministry may send more values
 // with a push (PushAnswer.Vars, e.g. {{card_url}} of pro.card); they expand in
 // the text and the button targets alike.
-func pushContent(src pushSources, push *PushAnswer) (string, *tgbotapi.InlineKeyboardMarkup) {
+func pushContent(src pushSources, push *PushAnswer) (string, *tgbotapi.InlineKeyboardMarkup, *flowRuntimeDocument) {
 	key := pushFlowKey(push.EventType)
 	if key == "" {
-		return "", nil
+		return "", nil, nil
 	}
 
 	vars := pushVars(push)
@@ -271,17 +273,17 @@ func pushContent(src pushSources, push *PushAnswer) (string, *tgbotapi.InlineKey
 		if text := flowMessage(src.flowProUrl, key, "", push.Lang); text != "" {
 			kb, _ := flowKeyboard(src.flowProUrl, key, src.supportURL, push.Lang, vars)
 
-			return expandVars(text, vars), kb
+			return expandVars(text, vars), kb, flowDocument(src.flowProUrl, key, push.Lang)
 		}
 	}
 
 	if text := flowMessage(src.flowVipUrl, key, "", push.Lang); text != "" {
 		kb, _ := flowKeyboard(src.flowVipUrl, key, src.supportURL, push.Lang, vars)
 
-		return expandVars(text, vars), kb
+		return expandVars(text, vars), kb, flowDocument(src.flowVipUrl, key, push.Lang)
 	}
 
-	return expandVars(ministryMessage(src.flowMainUrl, key, "", push.Lang), vars), nil
+	return expandVars(ministryMessage(src.flowMainUrl, key, "", push.Lang), vars), nil, nil
 }
 
 // proPushNeedsReserve: the PRO pushes that carry a payment link. Their
@@ -320,8 +322,19 @@ func expandVars(s string, vars map[string]string) string {
 	return s
 }
 
-// sendPush sends a push message, with an inline keyboard when kb has buttons.
-func sendPush(bot *tgbotapi.BotAPI, chatID int64, text string, kb *tgbotapi.InlineKeyboardMarkup, ecode string) (*tgbotapi.Message, error) {
+// sendPush sends a push: the text message with an inline keyboard when kb
+// has buttons, or, when the stage carries a document, the file with the
+// text as its caption (push_document.go).
+func sendPush(bot *tgbotapi.BotAPI, chatID int64, text string, kb *tgbotapi.InlineKeyboardMarkup, doc *flowRuntimeDocument, ecode string) (*tgbotapi.Message, error) {
+	if doc != nil {
+		return sendPushDocument(bot, chatID, text, kb, doc, ecode)
+	}
+
+	return sendPushText(bot, chatID, text, kb, ecode)
+}
+
+// sendPushText sends the push text, with an inline keyboard when kb has buttons.
+func sendPushText(bot *tgbotapi.BotAPI, chatID int64, text string, kb *tgbotapi.InlineKeyboardMarkup, ecode string) (*tgbotapi.Message, error) {
 	if kb == nil || len(kb.InlineKeyboard) == 0 {
 		return SendOpenMessage(bot, chatID, 0, false, text, ecode)
 	}
@@ -383,7 +396,7 @@ func pushVipSyncLoop(wg *sync.WaitGroup, bot *tgbotapi.BotAPI, stop <-chan struc
 				continue
 			}
 
-			msg, kb := pushContent(src, push)
+			msg, kb, doc := pushContent(src, push)
 			if msg == "" {
 				logs.Errf("vip push send: empty message for event %s\n", push.EventType)
 
@@ -396,7 +409,7 @@ func pushVipSyncLoop(wg *sync.WaitGroup, bot *tgbotapi.BotAPI, stop <-chan struc
 
 			ecode := genEcode()
 
-			if _, err := sendPush(bot, chatID, msg, kb, ecode); err != nil {
+			if _, err := sendPush(bot, chatID, msg, kb, doc, ecode); err != nil {
 				if IsForbiddenError(err) {
 					logs.Warningf("vip push send: chat %d blocked bot (403), recording\n", chatID)
 
