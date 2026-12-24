@@ -35,8 +35,9 @@ func TestExpandVars(t *testing.T) {
 	}
 }
 
-// The pro.card push: text and the URL button come from the PRO flow with the
-// link from the push variables; the brigade reference stays available.
+// The card pushes (pro.card of the PRO hand-out, pro.card_gift of a hand
+// campaign): text and the URL button come from the PRO flow with the link
+// from the push variables; the brigade reference stays available.
 func TestPushContentCard(t *testing.T) {
 	admin := adminStub(t)
 	t.Cleanup(admin.Close)
@@ -50,32 +51,34 @@ func TestPushContentCard(t *testing.T) {
 
 	const link = "https://t.me/DevCardBot3?start=g_test"
 
-	for _, lang := range []string{"ru", "en"} {
-		push := &PushAnswer{EventType: "pro.card", Lang: lang, RequestID: uuid.New(), Vars: map[string]string{"card_url": link}}
+	for _, event := range []string{"pro.card", "pro.card_gift"} {
+		for _, lang := range []string{"ru", "en"} {
+			push := &PushAnswer{EventType: event, Lang: lang, RequestID: uuid.New(), Vars: map[string]string{"card_url": link}}
 
-		text, kb, _ := pushContent(src, push)
-		if text == "" || strings.Contains(text, "{{") {
-			t.Fatalf("%s: text %q", lang, text)
-		}
+			text, kb, _ := pushContent(src, push)
+			if text == "" || strings.Contains(text, "{{") {
+				t.Fatalf("%s %s: text %q", event, lang, text)
+			}
 
-		if kb == nil || len(kb.InlineKeyboard) == 0 {
-			t.Fatalf("%s: no keyboard", lang)
-		}
+			if kb == nil || len(kb.InlineKeyboard) == 0 {
+				t.Fatalf("%s %s: no keyboard", event, lang)
+			}
 
-		var found bool
-		for _, row := range kb.InlineKeyboard {
-			for _, b := range row {
-				if b.URL != nil && *b.URL == link {
-					found = true
-				}
-				if b.URL != nil && strings.Contains(*b.URL, "{{") {
-					t.Fatalf("%s: unexpanded button %q", lang, *b.URL)
+			var found bool
+			for _, row := range kb.InlineKeyboard {
+				for _, b := range row {
+					if b.URL != nil && *b.URL == link {
+						found = true
+					}
+					if b.URL != nil && strings.Contains(*b.URL, "{{") {
+						t.Fatalf("%s %s: unexpanded button %q", event, lang, *b.URL)
+					}
 				}
 			}
-		}
 
-		if !found {
-			t.Fatalf("%s: no button with the card link", lang)
+			if !found {
+				t.Fatalf("%s %s: no button with the card link", event, lang)
+			}
 		}
 	}
 
