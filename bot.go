@@ -44,6 +44,7 @@ func runBot(
 	betaChatIDs map[int64]bool,
 	proChatIDs map[int64]bool,
 	defaultStartLabel string,
+	vipCompMode bool,
 ) {
 	defer waitGroup.Done()
 
@@ -68,6 +69,7 @@ func runBot(
 		proChatIDs:    proChatIDs,
 
 		defaultStartLabel: defaultStartLabel,
+		vipCompMode:       vipCompMode,
 	}
 
 	u := tgbotapi.NewUpdate(0)

@@ -63,6 +63,7 @@ type handlerOpts struct {
 	proChatIDs    map[int64]bool // nil = /getpro open to all chats
 
 	defaultStartLabel string // DEFAULT_START_LABEL: label for a /start without a deep link
+	vipCompMode       bool   // VIP_COMP_MODE: no pay screen after the VIP identification, vip_welcome instead
 }
 
 var onlyBase64Symbols = regexp.MustCompile(`[^A-Za-z0-9\-_]`)

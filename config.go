@@ -82,6 +82,12 @@ type Config struct {
 	// a partner bot sharing the ministry (the Kyrgyzstan one) must set it,
 	// otherwise it sends the main bot's pushes from its own token.
 	MinistrySyncDisabled bool
+	// VIPCompMode - VIP_COMP_MODE=true (demo / partner bots): after the
+	// brigade is identified by name + six words and reserved at the ministry,
+	// the bot does not show the payment screen; it answers with the
+	// vip_welcome stage and lets the ministry comp the VIP (ckvip with the
+	// chat in MOCK_TELEGRAM_IDS switches it on within a minute).
+	VIPCompMode bool
 }
 
 // configFromEnv - fill config from environment vars.
@@ -123,6 +129,7 @@ func configFromEnv() Config {
 	proChatIDsRaw := os.Getenv("PRO_CHAT_IDS")                 // comma-separated chat ids allowed to use /getpro
 	defaultStartLabel := onlyBase64Symbols.ReplaceAllString(os.Getenv("DEFAULT_START_LABEL"), "")
 	ministrySyncDisabledRaw := os.Getenv("MINISTRY_SYNC_DISABLED") // "true": no readpush / VIP push / msg sync loops
+	vipCompModeRaw := os.Getenv("VIP_COMP_MODE")                   // "true": no pay screen after the VIP identification
 
 	if sessionSecret == "" {
 		log.Fatal("NO SESSION SECRET")
@@ -249,6 +256,7 @@ func configFromEnv() Config {
 		DefaultStartLabel:  defaultStartLabel,
 
 		MinistrySyncDisabled: strings.TrimSpace(ministrySyncDisabledRaw) == "true",
+		VIPCompMode:          strings.TrimSpace(vipCompModeRaw) == "true",
 	}
 }
 
