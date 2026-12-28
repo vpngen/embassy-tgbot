@@ -43,6 +43,7 @@ func runBot(
 	queueSecret []byte,
 	betaChatIDs map[int64]bool,
 	proChatIDs map[int64]bool,
+	defaultStartLabel string,
 ) {
 	defer waitGroup.Done()
 
@@ -65,6 +66,8 @@ func runBot(
 		queueSecret:   queueSecret,
 		betaChatIDs:   betaChatIDs,
 		proChatIDs:    proChatIDs,
+
+		defaultStartLabel: defaultStartLabel,
 	}
 
 	u := tgbotapi.NewUpdate(0)
