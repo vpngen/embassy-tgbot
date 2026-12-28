@@ -782,6 +782,9 @@ func cmdDefault(ctx *StepContext, msg *tgbotapi.Message) error {
 
 func cmdStartWelcome(ctx *StepContext, msg *tgbotapi.Message) error {
 	label := onlyBase64Symbols.ReplaceAllString(msg.CommandArguments(), "")
+	if label == "" && ctx.Opts.defaultStartLabel != "" {
+		label = ctx.Opts.defaultStartLabel
+	}
 	if len(label) > 64 {
 		label = label[:64]
 	}

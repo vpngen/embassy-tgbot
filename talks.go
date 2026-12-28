@@ -61,6 +61,8 @@ type handlerOpts struct {
 	queueSecret   []byte
 	betaChatIDs   map[int64]bool
 	proChatIDs    map[int64]bool // nil = /getpro open to all chats
+
+	defaultStartLabel string // DEFAULT_START_LABEL: label for a /start without a deep link
 }
 
 var onlyBase64Symbols = regexp.MustCompile(`[^A-Za-z0-9\-_]`)

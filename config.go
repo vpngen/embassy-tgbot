@@ -70,6 +70,12 @@ type Config struct {
 	// (quiz, receipts, createbrigade). Restore and VIP are unaffected.
 	FreeBrigadesClosed bool
 	TelegramIDCover    int64
+	// DefaultStartLabel - DEFAULT_START_LABEL=<label>: the start label used
+	// when /start comes without a deep-link argument. A partner bot (the
+	// Kyrgyzstan one) sets it so every brigade it creates carries its mark
+	// (the ministry sees "1_<label>" after the quiz prefix) and passes the
+	// FREE_REGS_OPEN_LABELS gate while free registration is closed elsewhere.
+	DefaultStartLabel string
 }
 
 // configFromEnv - fill config from environment vars.
@@ -109,6 +115,7 @@ func configFromEnv() Config {
 	freeBrigadesClosedRaw := os.Getenv("FREE_BRIGADES_CLOSED") // "true" closes free brigade creation
 	proTrialFakeRaw := os.Getenv("PRO_TRIAL_FAKE")             // "true" stubs the protrial verb only
 	proChatIDsRaw := os.Getenv("PRO_CHAT_IDS")                 // comma-separated chat ids allowed to use /getpro
+	defaultStartLabel := onlyBase64Symbols.ReplaceAllString(os.Getenv("DEFAULT_START_LABEL"), "")
 
 	if sessionSecret == "" {
 		log.Fatal("NO SESSION SECRET")
@@ -232,6 +239,7 @@ func configFromEnv() Config {
 		TelegramIDCover: telegramIDCoverValue,
 
 		FreeBrigadesClosed: strings.TrimSpace(freeBrigadesClosedRaw) == "true",
+		DefaultStartLabel:  defaultStartLabel,
 	}
 }
 
