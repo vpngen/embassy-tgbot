@@ -106,27 +106,34 @@ func main() {
 	go ReceiptQueueLoop(waitGroup, dbase, stop, bot, bot2, cfg.ckChatID, cfg.Ministry, cfg.sessionSecret, cfg.queue2Secret, cfg.Maintenance, cfg.FlowMainUrl, cfg.FlowDecisionsUrl)
 	go ReceiptQueueLoop2(waitGroup, dbase, stop, bot, bot2, cfg.ckChatID)
 
-	// run the msg sync
-	waitGroup.Add(1)
+	// The ministry's shared queues (brigade message deliveries, pushes, VIP
+	// pushes) are drained by exactly one bot instance per ministry; a partner
+	// bot sets MINISTRY_SYNC_DISABLED=true and skips them.
+	if cfg.MinistrySyncDisabled {
+		fmt.Fprintf(os.Stderr, "[i] MINISTRY_SYNC_DISABLED: msg sync, push sync and vip push sync are off\n")
+	} else {
+		// run the msg sync
+		waitGroup.Add(1)
 
-	go msgSyncLoop(waitGroup, bot, stop, cfg.Ministry, cfg.FlowMainUrl)
+		go msgSyncLoop(waitGroup, bot, stop, cfg.Ministry, cfg.FlowMainUrl)
 
-	// run the push sync
-	pushSrc := pushSources{
-		flowMainUrl: cfg.FlowMainUrl,
-		flowVipUrl:  cfg.FlowVipUrl,
-		flowProUrl:  cfg.FlowProUrl,
-		supportURL:  cfg.SupportURL,
+		// run the push sync
+		pushSrc := pushSources{
+			flowMainUrl: cfg.FlowMainUrl,
+			flowVipUrl:  cfg.FlowVipUrl,
+			flowProUrl:  cfg.FlowProUrl,
+			supportURL:  cfg.SupportURL,
+		}
+
+		waitGroup.Add(1)
+
+		go pushSyncLoop(waitGroup, bot, stop, dbase, cfg.Ministry, pushSrc)
+
+		// run the vip push sync
+		waitGroup.Add(1)
+
+		go pushVipSyncLoop(waitGroup, bot, stop, dbase, cfg.Ministry, pushSrc)
 	}
-
-	waitGroup.Add(1)
-
-	go pushSyncLoop(waitGroup, bot, stop, dbase, cfg.Ministry, pushSrc)
-
-	// run the vip push sync
-	waitGroup.Add(1)
-
-	go pushVipSyncLoop(waitGroup, bot, stop, dbase, cfg.Ministry, pushSrc)
 
 	// run the stat sync
 	waitGroup.Add(1)
