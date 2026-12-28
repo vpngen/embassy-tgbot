@@ -76,6 +76,12 @@ type Config struct {
 	// (the ministry sees "1_<label>" after the quiz prefix) and passes the
 	// FREE_REGS_OPEN_LABELS gate while free registration is closed elsewhere.
 	DefaultStartLabel string
+	// MinistrySyncDisabled - MINISTRY_SYNC_DISABLED=true: this instance does
+	// not drain the ministry's shared queues (readpush pushes, VIP pushes,
+	// brigade message deliveries). Exactly one bot per ministry may run them;
+	// a partner bot sharing the ministry (the Kyrgyzstan one) must set it,
+	// otherwise it sends the main bot's pushes from its own token.
+	MinistrySyncDisabled bool
 }
 
 // configFromEnv - fill config from environment vars.
@@ -116,6 +122,7 @@ func configFromEnv() Config {
 	proTrialFakeRaw := os.Getenv("PRO_TRIAL_FAKE")             // "true" stubs the protrial verb only
 	proChatIDsRaw := os.Getenv("PRO_CHAT_IDS")                 // comma-separated chat ids allowed to use /getpro
 	defaultStartLabel := onlyBase64Symbols.ReplaceAllString(os.Getenv("DEFAULT_START_LABEL"), "")
+	ministrySyncDisabledRaw := os.Getenv("MINISTRY_SYNC_DISABLED") // "true": no readpush / VIP push / msg sync loops
 
 	if sessionSecret == "" {
 		log.Fatal("NO SESSION SECRET")
@@ -240,6 +247,8 @@ func configFromEnv() Config {
 
 		FreeBrigadesClosed: strings.TrimSpace(freeBrigadesClosedRaw) == "true",
 		DefaultStartLabel:  defaultStartLabel,
+
+		MinistrySyncDisabled: strings.TrimSpace(ministrySyncDisabledRaw) == "true",
 	}
 }
 
