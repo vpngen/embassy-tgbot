@@ -240,6 +240,25 @@ func sendBuyVIPMessage(ctx *StepContext, brigadeID uuid.UUID) error {
 		return fmt.Errorf("ministry reserve: %w", err)
 	}
 
+	// VIP_COMP_MODE (demo / partner bots): no payment screen. The brigade is
+	// reserved and linked above; the ministry comps the VIP for the chats it
+	// knows (ckvip MOCK_TELEGRAM_IDS) and the usual VIP messages follow.
+	if ctx.Opts.vipCompMode {
+		logs.Infof("[%s] VIP_COMP_MODE: brigade %s reserved for chat, no pay screen\n", ctx.Ecode, brigadeUUID)
+
+		text := ctx.FlowMessage("vip_welcome", MainTrackVIPWelcomeMessage)
+		kb := ctx.FlowKeyboard("vip_welcome", nil)
+
+		newMsg, err := ctx.Send(text, &kb)
+		if err != nil {
+			return fmt.Errorf("send vip welcome: %w", err)
+		}
+
+		defer ctx.RemoveMessage(ctx.Session.OurMsgID)
+
+		return ctx.SaveSession(newMsg, stagePayTribute, ctx.Session.State, nil)
+	}
+
 	// Send the plan selection message with month/year buttons. The payment
 	// links are per user: {{telegram_id}} is the chat id (the partner's
 	// billing matches the payer by it, as /reserve registered above) and
